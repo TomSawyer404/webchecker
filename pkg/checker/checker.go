@@ -2,6 +2,7 @@ package checker
 
 import (
 	"bufio"
+	"encoding/csv"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,13 +12,13 @@ import (
 	"sync"
 
 	"webchecker/pkg/config"
-	"webchecker/pkg/utils"
 )
 
 // Result 存储请求结果信息
 type Result struct {
 	OriginalURL   string
 	Protocol      string
+	Status        int // 新增：HTTP状态码
 	Title         string
 	Banner        string
 	ContentLength int
@@ -136,6 +137,9 @@ func checkTarget(target, protocol string, cfg config.Config) Result {
 	}
 	defer resp.Body.Close()
 
+	// 获取HTTP状态码
+	result.Status = resp.StatusCode
+
 	// 读取响应体
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -162,28 +166,56 @@ func extractTitle(html string) string {
 	return ""
 }
 
-// PrintResults 打印结果
-func PrintResults(results []Result, showErrors bool) {
-	// 打印表头
-	fmt.Printf("%-30s %-8s %-30s %-20s %-15s\n",
-		"原始URL", "协议", "网页Title", "banner", "ContentLength")
-	fmt.Println(strings.Repeat("-", 105))
+// ExportResultsToCSV 将结果导出到CSV文件
+func ExportResultsToCSV(results []Result, filename string, showErrors bool) error {
+	file, err := os.Create(filename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
 
-	// 打印结果
+	// 添加UTF-8 BOM头以避免乱码
+	file.WriteString("\xEF\xBB\xBF")
+
+	writer := csv.NewWriter(file)
+	defer writer.Flush()
+
+	// 写入表头（在协议字段后添加status字段）
+	err = writer.Write([]string{"原始URL", "协议", "状态码", "网页Title", "banner", "ContentLength", "错误信息"})
+	if err != nil {
+		return err
+	}
+
+	// 写入数据
 	for _, result := range results {
 		if result.Error == nil {
-			fmt.Printf("%-30s %-8s %-30s %-20s %-15d\n",
-				utils.TruncateString(result.OriginalURL, 28),
+			err = writer.Write([]string{
+				result.OriginalURL,
 				result.Protocol,
-				utils.TruncateString(result.Title, 28),
-				utils.TruncateString(result.Banner, 18),
-				result.ContentLength)
+				fmt.Sprintf("%d", result.Status), // 新增状态码数据
+				result.Title,
+				result.Banner,
+				fmt.Sprintf("%d", result.ContentLength),
+				"",
+			})
 		} else if showErrors {
-			fmt.Printf("%-30s %-8s %-30s %-20s %-15s\n",
-				utils.TruncateString(result.OriginalURL, 28),
+			err = writer.Write([]string{
+				result.OriginalURL,
 				result.Protocol,
-				"", "",
-				"错误: "+utils.TruncateString(result.Error.Error(), 10))
+				"", // 状态码为空
+				"",
+				"",
+				"",
+				result.Error.Error(),
+			})
+		} else {
+			continue
+		}
+
+		if err != nil {
+			return err
 		}
 	}
+
+	return nil
 }
