@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"webchecker/pkg/config"
 )
@@ -55,8 +56,24 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 	resultChan := make(chan Result, len(targets)*2)
 	var wg sync.WaitGroup
 
+	// 计算总任务数
+	totalTasks := 0
+	for _, target := range targets {
+		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			totalTasks++
+		} else {
+			totalTasks += 2
+		}
+	}
+
+	// 进度计数器
+	var completedTasks int32
+
 	// 控制并发数量的信号量
 	semaphore := make(chan struct{}, cfg.Concurrency)
+
+	// 显示初始进度
+	fmt.Printf("开始测试 %d 个目标...\n", totalTasks)
 
 	for _, target := range targets {
 		// 判断输入类型：如果包含协议头，则只测试该协议；否则测试HTTP和HTTPS
@@ -78,6 +95,11 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 				defer func() { <-semaphore }()
 				result := checkTarget(t, proto, orig, cfg)
 				resultChan <- result
+
+				// 更新进度
+				atomic.AddInt32(&completedTasks, 1)
+				progress := float32(atomic.LoadInt32(&completedTasks)) / float32(totalTasks) * 100
+				fmt.Printf("\r进度: %.1f%% (%d/%d)", progress, atomic.LoadInt32(&completedTasks), totalTasks)
 			}(cleanTarget, protocol, target)
 		} else {
 			// 只有域名，测试HTTP和HTTPS两种协议
@@ -90,6 +112,11 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 				defer func() { <-semaphore }()
 				result := checkTarget(t, "http", orig, cfg)
 				resultChan <- result
+
+				// 更新进度
+				atomic.AddInt32(&completedTasks, 1)
+				progress := float32(atomic.LoadInt32(&completedTasks)) / float32(totalTasks) * 100
+				fmt.Printf("\r进度: %.1f%% (%d/%d)", progress, atomic.LoadInt32(&completedTasks), totalTasks)
 			}(target, target)
 
 			// 测试HTTPS协议
@@ -99,6 +126,11 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 				defer func() { <-semaphore }()
 				result := checkTarget(t, "https", orig, cfg)
 				resultChan <- result
+
+				// 更新进度
+				atomic.AddInt32(&completedTasks, 1)
+				progress := float32(atomic.LoadInt32(&completedTasks)) / float32(totalTasks) * 100
+				fmt.Printf("\r进度: %.1f%% (%d/%d)", progress, atomic.LoadInt32(&completedTasks), totalTasks)
 			}(target, target)
 		}
 	}
@@ -107,6 +139,7 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 	go func() {
 		wg.Wait()
 		close(resultChan)
+		fmt.Println("\n测试完成!")
 	}()
 
 	// 收集结果
