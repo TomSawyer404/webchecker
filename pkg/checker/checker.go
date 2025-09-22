@@ -38,9 +38,6 @@ func ReadTargets(filename string) ([]string, error) {
 	for scanner.Scan() {
 		target := strings.TrimSpace(scanner.Text())
 		if target != "" {
-			// 移除可能存在的协议前缀
-			target = strings.TrimPrefix(target, "http://")
-			target = strings.TrimPrefix(target, "https://")
 			targets = append(targets, target)
 		}
 	}
@@ -55,32 +52,55 @@ func ReadTargets(filename string) ([]string, error) {
 // ProcessTargets 并发处理所有目标
 func ProcessTargets(targets []string, cfg config.Config) []Result {
 	var results []Result
-	resultChan := make(chan Result, len(targets)*2) // 每个目标可能有http和https两个结果
+	resultChan := make(chan Result, len(targets)*2)
 	var wg sync.WaitGroup
 
 	// 控制并发数量的信号量
 	semaphore := make(chan struct{}, cfg.Concurrency)
 
 	for _, target := range targets {
-		// 测试HTTP协议
-		wg.Add(1)
-		semaphore <- struct{}{}
-		go func(t string, proto string) {
-			defer wg.Done()
-			defer func() { <-semaphore }()
-			result := checkTarget(t, proto, cfg)
-			resultChan <- result
-		}(target, "http")
+		// 判断输入类型：如果包含协议头，则只测试该协议；否则测试HTTP和HTTPS
+		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			// 带协议的URL，提取协议和域名
+			var protocol, cleanTarget string
+			if strings.HasPrefix(target, "http://") {
+				protocol = "http"
+				cleanTarget = strings.TrimPrefix(target, "http://")
+			} else {
+				protocol = "https"
+				cleanTarget = strings.TrimPrefix(target, "https://")
+			}
 
-		// 测试HTTPS协议
-		wg.Add(1)
-		semaphore <- struct{}{}
-		go func(t string, proto string) {
-			defer wg.Done()
-			defer func() { <-semaphore }()
-			result := checkTarget(t, proto, cfg)
-			resultChan <- result
-		}(target, "https")
+			wg.Add(1)
+			semaphore <- struct{}{}
+			go func(t, proto, orig string) {
+				defer wg.Done()
+				defer func() { <-semaphore }()
+				result := checkTarget(t, proto, orig, cfg)
+				resultChan <- result
+			}(cleanTarget, protocol, target)
+		} else {
+			// 只有域名，测试HTTP和HTTPS两种协议
+			wg.Add(2)
+
+			// 测试HTTP协议
+			semaphore <- struct{}{}
+			go func(t, orig string) {
+				defer wg.Done()
+				defer func() { <-semaphore }()
+				result := checkTarget(t, "http", orig, cfg)
+				resultChan <- result
+			}(target, target)
+
+			// 测试HTTPS协议
+			semaphore <- struct{}{}
+			go func(t, orig string) {
+				defer wg.Done()
+				defer func() { <-semaphore }()
+				result := checkTarget(t, "https", orig, cfg)
+				resultChan <- result
+			}(target, target)
+		}
 	}
 
 	// 等待所有goroutine完成并关闭channel
@@ -98,10 +118,10 @@ func ProcessTargets(targets []string, cfg config.Config) []Result {
 }
 
 // checkTarget 检查单个目标的存活状态
-func checkTarget(target, protocol string, cfg config.Config) Result {
+func checkTarget(target, protocol, originalURL string, cfg config.Config) Result {
 	url := fmt.Sprintf("%s://%s", protocol, target)
 	result := Result{
-		OriginalURL: target,
+		OriginalURL: originalURL, // 使用原始URL
 		Protocol:    protocol,
 	}
 
