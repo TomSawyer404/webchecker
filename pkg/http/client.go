@@ -18,6 +18,8 @@ type Result struct {
 	Banner        string
 	ContentLength int
 	Error         error
+	RedirectedTo  string // 新增：重定向目标URL
+	IsRedirect    bool   // 新增：是否发生重定向
 }
 
 // CheckTarget 检查单个目标的存活状态
@@ -30,9 +32,7 @@ func CheckTarget(target, protocol, originalURL string, cfg config.Config) Result
 
 	client := &http.Client{
 		Timeout: cfg.GetTimeout(),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		// 移除CheckRedirect限制，允许自动重定向
 	}
 
 	req, err := http.NewRequest("GET", url, nil)
@@ -57,6 +57,24 @@ func CheckTarget(target, protocol, originalURL string, cfg config.Config) Result
 	defer resp.Body.Close()
 
 	result.Status = resp.StatusCode
+
+	// 检查是否为301重定向
+	if resp.StatusCode == 301 {
+		location := resp.Header.Get("Location")
+		if location != "" {
+			result.IsRedirect = true
+			result.RedirectedTo = location
+
+			// 如果配置允许跟随重定向，则递归检查重定向目标
+			if cfg.FollowRedirects {
+				redirectResult := CheckTarget(location, protocol, originalURL, cfg)
+				// 保留原始请求的重定向信息
+				redirectResult.RedirectedTo = location
+				redirectResult.IsRedirect = true
+				return redirectResult
+			}
+		}
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

@@ -54,7 +54,7 @@ func (e *CSVExporter) Export(results []http.Result, filename string, showErrors 
 	writer := csv.NewWriter(file)
 	defer writer.Flush()
 
-	err = writer.Write([]string{"原始URL", "协议", "状态码", "网页Title", "banner", "ContentLength", "错误信息"})
+	err = writer.Write([]string{"原始URL", "协议", "状态码", "网页Title", "banner", "ContentLength", "重定向目标", "错误信息"})
 	if err != nil {
 		return err
 	}
@@ -68,12 +68,14 @@ func (e *CSVExporter) Export(results []http.Result, filename string, showErrors 
 				result.Title,
 				result.Banner,
 				fmt.Sprintf("%d", result.ContentLength),
+				result.RedirectedTo, // 新增：重定向目标
 				"",
 			})
 		} else if showErrors {
 			err = writer.Write([]string{
 				result.OriginalURL,
 				result.Protocol,
+				"",
 				"",
 				"",
 				"",

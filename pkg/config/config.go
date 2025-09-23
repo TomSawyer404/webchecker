@@ -9,11 +9,12 @@ import (
 
 // Config 存储应用程序的所有配置
 type Config struct {
-	Timeout     int               `toml:"timeout"`
-	Concurrency int               `toml:"concurrency"`
-	UserAgent   string            `toml:"user_agent"`
-	Cookies     string            `toml:"cookies"`
-	Headers     map[string]string `toml:"headers"`
+	Timeout         int               `toml:"timeout"`
+	Concurrency     int               `toml:"concurrency"`
+	UserAgent       string            `toml:"user_agent"`
+	Cookies         string            `toml:"cookies"`
+	Headers         map[string]string `toml:"headers"`
+	FollowRedirects bool              `toml:"follow_redirects"` // 新增：是否跟随重定向
 }
 
 // Load 从指定路径加载TOML配置文件
@@ -62,4 +63,3 @@ func Load(path string) (Config, error) {
 func (c *Config) GetTimeout() time.Duration {
 	return time.Duration(c.Timeout) * time.Second
 }
-
